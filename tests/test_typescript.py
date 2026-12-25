@@ -368,6 +368,16 @@ class TypeScript(unittest.TestCase):
                 a['rec'] = [x for x in a['rec'] if x[0] != 'detail']
         self.assertEqual([(r, a, b) for r, a, b in zip(runs, ours, theirs) if a != b][:2], [])
 
+    def test_the_host_may_keep_a_feature_elsewhere(self):
+        """The contract lies at the top of the host's folders, and the feature finds it from its own place."""
+        spec = (LEGIS.parents[2] / 'tests/rows/weaving-simulator.md').read_text().split('## Epochs')[0]
+        spec = re.sub(r'(?m)^\| R02\.2-.*\n', '', spec) + WEAVING
+        self.contracts(spec, '.')
+        for module in ('weaving/index.ts', 'weaving'):
+            self.assertEqual([*self.fire('weaving', spec, module=module)['files']], ['weaving/index.ts'])
+        self.assertFalse((self.out / 'web').exists())
+        self.compile()
+
     def test_records_words_and_tables_of_the_contract(self):
         import declarants
         rows = ''
