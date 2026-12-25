@@ -3,6 +3,7 @@
 job  spec   the spec          rows   the rows frozen for this feature, or null
      node   the feature       picks  {operation: [feature, operation] or null}, what the builder named
      takes  the features create(...) is given, when they are not the ones the feature's contract names first
+     module where the host keeps this feature, below `out`; without it, the path in the spec's table
 
 Every operation a row declares, passes on or has a pick for is written here, in one file the model never touches.
 The rest are the open spots: they stand empty in a second file, the only one the model writes. It is laid once and
@@ -228,8 +229,10 @@ def answers(job):
     if stop:
         raise ValueError('; '.join(stop[0]['why']))
     feature, types = made['features'][name], made['types']
+    if feature.get('told'):
+        raise ValueError(f"{name}: how it is created is told in words, so a builder writes it: {feature['told']}")
     feature['takes'] = job.get('takes') or feature['takes']
-    path = Path(feature['path'])
+    path = Path(job.get('module') or feature['path'])
     alone = path.suffix == '.py' and path.name != '__init__.py'
     main = path if path.suffix == '.py' else path / '__init__.py'
     beside, checks = (path.with_name(path.stem + '_open.py'), path.with_name(path.stem + '_checks.py')) if alone else (

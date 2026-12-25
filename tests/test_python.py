@@ -127,6 +127,19 @@ class FromRows(unittest.TestCase):
         whole.write_text(STORE.replace('| R01.1-store', types + '| R01.1-store', 1) + '\n' + SPEC[SPEC.index('### Shared types'):SPEC.index('### Interface use')])
         self.suite(whole, 'store', 'store', [self.at / 'out', self.at / 'out/src'])
 
+    def test_the_host_may_keep_a_feature_elsewhere(self):
+        self.contracts()
+        told = self.emit('store', rows=str(self.at / 'rows.md'), module='keep/store/__init__.py')
+        self.assertEqual({Path(f).parent for f in told['files']}, {Path('keep/store')})
+        self.assertFalse((self.at / 'out/src').exists())
+        self.assertEqual([*self.emit('Fee', ROWS / 'parking.md', module='toll/fee.py')['files']], ['toll/fee.py'])
+
+    def test_a_feature_whose_create_is_told_in_words_is_a_builders(self):
+        (self.at / 'told.md').write_text(SPEC + '\n\nR09 • Construction • store. The store exports create(url: string) alone.\n')
+        told = self.emit('store', self.at / 'told.md')
+        self.assertEqual((told['state'], (self.at / 'out').exists()), ('failed', False))
+        self.assertIn('create(url: string)', told['why'])
+
     def test_a_sentence_of_no_operation_wraps_them_all(self):
         self.contracts()
         (self.at / 'rows.md').write_text(STORE.replace('is `gone`.\n', 'is `gone`. Every answer is written down.\n'))

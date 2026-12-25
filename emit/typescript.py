@@ -2,7 +2,7 @@
 
 job   node, out, spec, and if there are any: rows (rows frozen apart from the spec), picks {operation: [feature, operation] or null},
       takes [feature], when create(…) is given others than the contract names, without ['html'] to leave to the model what a
-      screen draws
+      screen draws, module when the host keeps this feature elsewhere below out than the spec's table says
 
 Laid  index.ts    the feature, written whole each time. A path that is a file, such as web/fee.ts, is that file itself.
       screen.ts   when rows draw something: see html.py. For web/fee.ts it is web/fee_screen.ts.
@@ -445,14 +445,17 @@ def indented(lines, by='  '):
     return [by + x if x else x for x in lines]
 
 
-def emit(node, text, rows, picks, out, takes=None, screens=True):
+def emit(node, text, rows, picks, out, takes=None, screens=True, module=None):
     """-> ({path: text}, the open file's (path, text) or None, open spots)"""
     made = holes.settle(text, rows)
     stopped = [s['why'] for s in made['stops'] if s['feature'] == node]
     if stopped:
         raise ValueError(f'{node}: ' + '; '.join(map(str, stopped[0])))
     this = made['features'][node]
-    path = Path(this['path'])
+    if this.get('told'):
+        raise ValueError(f"{node}: how it is created is told in words, so a builder writes it: {this['told']}")
+    path = Path(module or this['path'])
+    path = path.parent if path.name == 'index.ts' else path
     alone = path.suffix in ('.ts', '.tsx', '.js')
     index = path if alone else path / 'index.ts'
     drawing = path.with_name(path.stem + '_screen.ts') if alone else path / 'screen.ts'
@@ -653,7 +656,7 @@ def union(f, types):
 def answers(job):
     files, apart, spots = emit(job['node'], Path(job['spec']).read_text(), Path(job['rows']).read_text() if job.get('rows') else '',
                                job.get('picks') or {}, job['out'], job.get('takes'),
-                               'html' not in (job.get('without') or []))
+                               'html' not in (job.get('without') or []), job.get('module'))
     if apart and not (Path(job['out']) / apart[0]).exists():         # the model's file: laid once, and never among `files`
         target = Path(job['out']) / apart[0]
         target.parent.mkdir(parents=True, exist_ok=True)
