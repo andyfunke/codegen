@@ -407,6 +407,15 @@ class TypeScript(unittest.TestCase):
             self.assertIn(f'export function create({head}): Front {{', (self.out / 'web/front/index.ts').read_text())
         self.compile()
 
+    def test_an_opening_that_names_nothing(self):
+        spec = (LEGIS.parents[2] / 'tests/rows/weaving-simulator.md').read_text().split('## Epochs')[0]
+        spec = re.sub(r'(?m)^\| R02\.2-.*\n', '', spec).replace('create(seed)', 'create()').replace("dataDir='', seed=seed", "dataDir='data', seed=7")
+        spec = re.sub(r'create\(\d+\)', 'create()', spec).replace('`start = seed`', '`start = 7`') + WEAVING
+        self.contracts(spec)
+        self.assertEqual(self.fire('weaving', spec)['open'], [])
+        self.assertIn('export function create(launchOptions: LaunchOptions, cardParser: CardParser): Weaving {', next(self.out.rglob('weaving/index.ts')).read_text())
+        self.compile()
+
     def test_open_spots_go_to_one_file_that_is_laid_once(self):
         self.contracts(FRONT, 'web')
         said = self.fire('front', FRONT)

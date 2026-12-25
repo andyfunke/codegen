@@ -1,9 +1,11 @@
 """TypeScript from the rows of one feature. No model, and nothing about any app.
 
 job   node, out, spec, and if there are any: rows (rows frozen apart from the spec), picks {operation: [feature, operation] or null},
-      takes [feature], when create(…) is given others than the contract names
+      takes [feature], when create(…) is given others than the contract names, without ['html'] to leave to the model what a
+      screen draws
 
 Laid  index.ts    the feature, written whole each time. A path that is a file, such as web/fee.ts, is that file itself.
+      screen.ts   when rows draw something: see html.py. For web/fee.ts it is web/fee_screen.ts.
       open.ts     only when a spot is left, and only once: one empty function for each spot. The model fills it. For
                   web/fee.ts it is web/fee_open.ts.
 
@@ -26,6 +28,7 @@ import contracts_gen
 import declarants
 import holes
 import versions
+from emit import html
 from lang.typescript import (HELPERS, OWN_ERRORS, PLAIN, Cannot, closes, Code, Feature, flat, lower, quoted,
                              spoken, Writer, written)
 
@@ -308,9 +311,10 @@ def learn(feature):
     feature.starts = {k: ast.parse(c.format(*codes), mode='eval').body for k, c in book['state'].get(feature.node, {}).items()}
     feature.kept = dict.fromkeys(feature.starts, '?')
     opening = book['opening'] and book['ops'][book['opening']]
-    feature.given = {}
+    feature.given, feature.opened = {}, []
     if opening:                                                      # `create(LaunchOptions(seed=seed), CardParser)`
         for a in ast.parse(opening['opens'], mode='eval').body.args:
+            feature.opened += [a.func.id] if isinstance(a, ast.Call) else []     # given even where no row uses it
             for k in getattr(a, 'keywords', ()):
                 if isinstance(k.value, ast.Name):
                     feature.given[k.value.id] = (a.func.id, k.arg)
@@ -441,7 +445,7 @@ def indented(lines, by='  '):
     return [by + x if x else x for x in lines]
 
 
-def emit(node, text, rows, picks, out, takes=None):
+def emit(node, text, rows, picks, out, takes=None, screens=True):
     """-> ({path: text}, the open file's (path, text) or None, open spots)"""
     made = holes.settle(text, rows)
     stopped = [s['why'] for s in made['stops'] if s['feature'] == node]
@@ -451,6 +455,7 @@ def emit(node, text, rows, picks, out, takes=None):
     path = Path(this['path'])
     alone = path.suffix in ('.ts', '.tsx', '.js')
     index = path if alone else path / 'index.ts'
+    drawing = path.with_name(path.stem + '_screen.ts') if alone else path / 'screen.ts'
     apart = path.with_name(path.stem + '_open.ts') if alone else path / 'open.ts'
     whole = holes.together(text, rows)
     try:
@@ -464,6 +469,9 @@ def emit(node, text, rows, picks, out, takes=None):
     ruled = any(o['by'] == 'row' for o in this['operations'])
     book = declarants.read(whole, node, tuple(holes.reads(text).get(node, {}))) if ruled else dict(
         ops={}, examples=[], refuse=set(), fields={}, state={}, given={}, opening=None)
+    found = html.screens(whole, node) if screens else []
+    if found and not typed:
+        raise ValueError(f'{node}: a feature that draws needs typed ports and shared types')
     said = {}
     if not typed:                                                    # a plain table of ports still states the types
         said = {o['name']: ([tuple(a) for a in o['args']], o['gives']) for o in this['operations'] if all(t for _, t in o['args']) and o['gives']}
@@ -474,6 +482,10 @@ def emit(node, text, rows, picks, out, takes=None):
     if book['opening'] and not typed:
         raise ValueError(f'{node}: a feature that is opened needs typed ports and shared types')
     learn(f)
+    if found:
+        if 'port' in {h for h, *_ in near.values()}:
+            raise ValueError(f'{node}: a port it is given can not be called port, the name of its own')
+        f.taken |= {'port', 'drawn', 'screen', 'rules'}
     sources = {r['Row']: r for r in declarants.table(whole, 'Row', 'Kind', 'Declares')}
 
     kept, starts = {}, []
@@ -491,12 +503,18 @@ def emit(node, text, rows, picks, out, takes=None):
         name, args = o['name'], [tuple(a) for a in o['args']]
         if name == book['opening']:
             continue
-        spot = f'{node}/{name}'
+        inside = typed and name in ports[this['port']]               # a row may state a rule that is no operation of the port
+        spot, draws = f'{node}/{name}', next((r[0]['Row'] for n, r in found if n == name), '')
         to = o.get('to') if o['by'] == 'passes' else picks.get(name) if o['by'] == 'pick' else None
         if to and o['by'] == 'pick' and list(to) not in o['choices']:
             raise ValueError(f'{spot}: {to} is none of the choices')
         lines, note = None, ''
-        if o['by'] == 'row':
+        if draws:
+            if o['by'] == 'row':
+                raise ValueError(f'{draws}: {name} has rows of its own already')
+            lines, note = [f"return drawn.{name}({', '.join(f.name(a) for a, _ in args)});"], draws
+            spots.pop(spot, None)
+        elif o['by'] == 'row':
             keep = set(f.used), set(f.imports), list(f.errors)
             try:
                 one = Operation(f, name, book['ops'][name], sources, True)
@@ -504,7 +522,7 @@ def emit(node, text, rows, picks, out, takes=None):
                 rows_of = [r for r in o['rows'] if r and any(h[2] == r for h in book['ops'][name]['holes']) and sources[r]['Operation'].startswith(f'`{name}(')]
                 note = ', '.join(rows_of)
                 gives = f.say(spoken(o['gives'])) if name in f.gives else union(f, one.gives)
-                head = signature(f, args if typed else [(a, None) for a, _ in args], f.takes[name])
+                head = signature(f, args if inside else [(a, None) for a, _ in args], f.takes[name])
             except Cannot as why:
                 f.used, f.imports, f.errors = keep
                 spots[spot] = dict(spot=spot, asks='rule', gives=o['gives'], file=str(apart), why=str(why))
@@ -520,13 +538,13 @@ def emit(node, text, rows, picks, out, takes=None):
             except Cannot:                                           # nothing states them: the model does
                 head, gives = ', '.join(f'{f.name(a)}: any' for a, _ in args), 'any'
         gives = {'undefined': 'void'}.get(gives, gives) if o['gives'] in ('void', 'None') else gives
-        if f.refusal and gives not in ('Refusal', 'unknown'):
+        if f.refusal and inside and gives not in ('Refusal', 'unknown'):
             f.imports.add('type Refusal')
             gives += ' | Refusal'
         if lines is None:
             lines = [f"return open.{f.name(name)}({', '.join(['here', *(f.name(a) for a, _ in args)])});"]
             stubs.append((spots[spot], f"export function {f.name(name)}({', '.join(['here: Here', *([head] if head else [])])}): {gives} {{"))
-        bodies.append((name, head, gives, note, [x for line in (gate(f, name, args, checks) if typed else []) + lines for x in broken(line)]))
+        bodies.append((name, head, gives, note, [x for line in (gate(f, name, args, checks) if inside else []) + lines for x in broken(line)]))
     around = [s for k, s in spots.items() if k.startswith(f'{node}/words/')]
     for s in spots.values():
         if s['spot'] == f'{node}/keeps' and not stubs and not around:
@@ -540,11 +558,13 @@ def emit(node, text, rows, picks, out, takes=None):
               'contracts/index.ts' if alone or index.parent == Path('.') else '../contracts/index.ts')
     up = up if up[0] == '.' else './' + up
     used = {'type ' + p for _, p, _ in near.values()} | ({'type ' + this['port']} if typed else set())
-    f.imports |= used | {f'type {r}' for r, _ in f.given.values()}
+    f.imports |= used | {f'type {r}' for r in f.opened}
     order = lambda names: ', '.join(sorted(names, key=lambda n: n.removeprefix('type ').lower()))
     top = [f'// Written by Codegen from the rows of {node}. Change the rows, not this file.']
     if f.typed:
         top.append(f"import {{ {order(f.imports)} }} from '{up}';")
+    if found:
+        top.append(f"import * as screen from './{drawing.name}';")
     if is_open:
         top.append(f"import * as open from './{apart.name}';")
     top.append('')
@@ -571,16 +591,20 @@ def emit(node, text, rows, picks, out, takes=None):
             'const kept: Kept = {', *(f'  {s},' for s in starts), '};']
     if is_open:
         state.append(f"const here: Here = {{ {', '.join(['kept', 'own: open.own()', *(h for h, *_ in near.values())])} }};")
-    methods = []
+    methods, rules = [], []
     for name, head, gives, note, lines in bodies:
-        methods += [f'// {note}'] * bool(note) + [f'{name}({head}): {gives} {{', *indented(lines), '},']
+        (rules if typed and name not in ports[this['port']] else methods).extend([f'// {note}'] * bool(note) + [f'{name}({head}): {gives} {{', *indented(lines), '},'])
     port = this['port'] if typed else 'Operations'
     if typed:
-        first = [f'{f.name(lower(r))}: {r}' for r in dict.fromkeys(r for r, _ in f.given.values())]
+        first = [f'{f.name(lower(r))}: {r}' for r in dict.fromkeys(f.opened)]
         inner = [f'const {f.name(p)} = {f.name(lower(r))}.{x};' for p, (r, x) in f.given.items()] + state
         handles = [f'{h}: {p}' for h, p, _ in near.values()]
+        start = f'const port: {port} =' if found else 'return'
+        inner += ['const rules = {', *indented(rules), '};'] * bool(rules)
+        given = ', '.join([*(h for h, *_ in near.values()), 'port', *['rules'] * bool(rules)])
+        last = ['const drawn = {', *(f'  {n}: screen.{n}({{ {given} }}),' for n, _ in found), '};', 'return port;'] if found else []
         top += [f"export function create({', '.join([*first, *handles])}): {port} {{", *indented(inner),
-                *indented([f"return {'open.around(' * bool(around)}{{", *indented(methods), f"}}{', here)' * bool(around)};"]), '}']
+                *indented([f"{start} {'open.around(' * bool(around)}{{", *indented(methods), f"}}{', here)' * bool(around)};", *last]), '}']
     elif around:
         top += [*state, 'const operations: Operations = open.around({', *indented(methods), '}, here);', '',
                 *(f'export const {n} = operations.{n};' if f.name(n) == n else f'const {n}_ = operations.{n};\nexport {{ {n}_ as {n} }};' for n, *_ in bodies)]
@@ -593,6 +617,9 @@ def emit(node, text, rows, picks, out, takes=None):
         while not top[-1]:
             top.pop()
     files = {str(index): '\n'.join(top) + '\n'}
+    if found:
+        files[str(drawing)] = html.write(node, found, this['port'], ports[this['port']], types, [(h, p) for h, p, _ in near.values()], up,
+                                         [f'{n}({h}): {g};' for n, h, g, *_ in bodies if n not in ports[this['port']]])
 
     if not is_open:
         return files, None, []
@@ -625,7 +652,8 @@ def union(f, types):
 
 def answers(job):
     files, apart, spots = emit(job['node'], Path(job['spec']).read_text(), Path(job['rows']).read_text() if job.get('rows') else '',
-                               job.get('picks') or {}, job['out'], job.get('takes'))
+                               job.get('picks') or {}, job['out'], job.get('takes'),
+                               'html' not in (job.get('without') or []))
     if apart and not (Path(job['out']) / apart[0]).exists():         # the model's file: laid once, and never among `files`
         target = Path(job['out']) / apart[0]
         target.parent.mkdir(parents=True, exist_ok=True)
